@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hybrid-decision"
+version = "0.1.0"
+description = "Typed decisions with confidence on top of vLLM or llama.cpp"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Lychee" }]
+keywords = ["decisions", "classification", "logprobs", "vllm", "llama.cpp", "inkling"]
+dependencies = []
+
+[project.scripts]
+hybrid-decide = "hybrid_decision.service:main"
+hybrid-decide-router = "hybrid_decision.router:main"
+
+[project.urls]
+Homepage = "https://github.com/lychee888/Inkling2Mini-Hybrid-Decision-Engine"
+Issues = "https://github.com/lychee888/Inkling2Mini-Hybrid-Decision-Engine/issues"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -131,6 +131,10 @@ Two processes: a model server, and this engine. They stay separate because the e
 log probabilities while the server keeps serving text. Our code needs nothing outside the
 Python standard library.
 
+Full walkthrough for both engines, hardware sizing and a troubleshooting table:
+[INSTALL.md](INSTALL.md). If you are an agent rather than a person, the operating contract is
+in [skills/inkling-decide/SKILL.md](skills/inkling-decide/SKILL.md).
+
 You need the weights from
 [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
 (Apache 2.0, published upstream, not redistributed here), or a GGUF quant such as the
