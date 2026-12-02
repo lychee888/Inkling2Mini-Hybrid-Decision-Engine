@@ -125,35 +125,94 @@ We are competitive on classification and routing. We are weak where the answer r
 arithmetic or date maths, which is exactly what a single forward pass is bad at. Work on
 that slice is in progress.
 
-## Running it
+## Quickstart
 
-You need the model weights from [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
-(Apache 2.0, published upstream, not redistributed here) and a GGUF or a vLLM-servable
-copy.
+Two processes: a model server, and this engine. They stay separate because the engine reads
+log probabilities while the server keeps serving text. Our code needs nothing outside the
+Python standard library.
 
-**vLLM** — upstream build, no patch and no fork. Two requirements. The build has to
-include `vllm.models.inkling2` (we test on `0.34.1rc1.dev337+g87d2ad0e7` from vLLM's own
-wheel index). And the Python frontend has to be on, because the experimental Rust frontend
-does not implement the Anthropic `/v1/messages` endpoint that Claude Code and similar tools
-call.
+You need the weights from
+[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+(Apache 2.0, published upstream, not redistributed here), or a GGUF quant such as the
+Unsloth UD builds.
+
+### 1. Serve the model
+
+**vLLM** is the recommended path. Inkling support is on vLLM main and not in a tagged
+release yet, so install a nightly build:
 
 ```bash
+pip install --pre vllm --extra-index-url https://wheels.vllm.ai/nightly
 export VLLM_USE_RUST_FRONTEND=0
-vllm serve /path/to/Inkling-2-Mini --served-model-name inkling-2-mini \
+vllm serve thinkingmachines/Inkling-2-Mini --served-model-name inkling-2-mini \
   --max-model-len 8192 --gpu-memory-utilization 0.80 --max-logprobs 200058
 ```
 
-**llama.cpp** — this repository ships the patch that adds the scoring endpoint, so it is
-part of the package, not an optional extra. Build it in one command:
+**llama.cpp**, if you would rather use a GGUF:
 
 ```bash
-bash scripts/build-llama-cpp.sh /opt/llama.cpp     # clone, pin, apply patch, build
-/opt/llama.cpp/build/bin/llama-server -m inkling-2-mini-IQ3_M.gguf \
-  --port 8899 -ngl 999 -c 16384 --hybrid-score
+bash scripts/build-llama-cpp.sh /opt/llama.cpp
+/opt/llama.cpp/build/bin/llama-server \
+  -m Inkling-2-Mini-UD-Q3_K_XL.gguf --port 8899 -ngl 999 -c 16384 --hybrid-score
 ```
 
-The `--hybrid-score` flag is the switch. Without it the endpoint answers 501 on purpose,
-so a stock build behaves exactly like stock and nothing changes under your feet. Text
+### 2. Start the decision service
+
+```bash
+export PYTHONPATH=src
+
+# against vLLM
+python3 -m hybrid_decision.service --port 8898 --adapter vllm \
+  --engine http://127.0.0.1:8000
+
+# or against llama.cpp
+python3 -m hybrid_decision.service --port 8898 --adapter llamacpp-native \
+  --engine http://127.0.0.1:8899
+```
+
+### 3. Optional: put both surfaces on one port
+
+```bash
+python3 -m hybrid_decision.router --port 8080 \
+  --engine http://127.0.0.1:8000 --decisions http://127.0.0.1:8898
+```
+
+Text is then `POST :8080/v1/chat/completions` and decisions are `POST :8080/v1/decide`.
+
+### 4. Ask for a decision
+
+```bash
+curl -s localhost:8898/v1/decide -H 'Content-Type: application/json' -d '{
+  "kind": "choice",
+  "state": "customer wants a refund 45 days after delivery, outside our 30-day window",
+  "question": "Should we approve the refund?",
+  "options": ["yes", "no"]
+}'
+```
+
+```json
+{"selected": "no", "probabilities": {"yes": 0.198, "no": 0.802},
+ "raw_max_probability": 0.802, "confidence": 0.604, "schema": "qfn.decide/1"}
+```
+
+### Hardware
+
+The 12.9 GB quantised build runs on a 24 GB card. The NVFP4 checkpoint we serve wants
+about 40 GB. Long context is the memory driver, so size the card against the KV cache you
+need, not just the weights.
+
+## Which engine, and what we add
+
+**vLLM** runs unmodified. We install their wheel and talk to it over the documented OpenAI
+API, so there is no patch and no fork to maintain. The one thing to know is that Inkling
+support lives on vLLM main rather than in a tagged release, and the Python frontend has to
+be enabled for the Anthropic `/v1/messages` endpoint that tools like Claude Code call.
+
+**llama.cpp** does need a patch, because stock llama.cpp has no way to return full-vocabulary
+log probabilities at the end-of-prompt position. That patch ships here
+(`patches/w4-llama-cpp-hybrid-score-15fcfc7.patch`) and adds `POST /hybrid-score`. It is part
+of the package, not an optional extra. The `--hybrid-score` flag is the switch: without it
+the endpoint answers 501 on purpose, so a stock build behaves exactly like stock. Text
 serving works either way.
 
 Decisions go through `src/hybrid_decision/vllm_adapter.py` for vLLM and
@@ -164,7 +223,7 @@ you can prove later what was scored.
 Smoke test either one:
 
 ```bash
-INKLING_VLLM_BASE=http://127.0.0.1:8896 python3 tools/smoke_vllm_adapter.py
+INKLING_VLLM_BASE=http://127.0.0.1:8000 python3 tools/smoke_vllm_adapter.py
 ```
 
 ## How the numbers were produced
