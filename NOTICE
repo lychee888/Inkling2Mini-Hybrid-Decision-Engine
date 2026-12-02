@@ -1,0 +1,29 @@
+Inkling Hybrid Decision Engine
+Copyright 2026 Lychee (lychee888)
+
+This product includes software developed at Lychee.
+
+Third-party components and data:
+
+1. Inkling-2-Mini model weights are NOT distributed with this repository.
+   They are published separately by Thinking Machines at
+   https://huggingface.co/thinkingmachines/Inkling-2-Mini under the
+   Apache License 2.0. You must obtain them from the upstream publisher
+   and comply with that license.
+
+2. llama.cpp (https://github.com/ggml-org/llama.cpp) is MIT licensed.
+   Our llama.cpp integration talks to a stock llama-server build; no
+   llama.cpp source is vendored here.
+
+3. vLLM (https://github.com/vllm-project/vllm) is Apache 2.0 licensed.
+   Our vLLM integration uses the public OpenAI-compatible HTTP surface
+   only; no vLLM source is vendored here.
+
+4. Benchmark items and reference outcomes are derived from published
+   evaluation work (JevBench v1.2 public rows, ChaosNLI, DMUP). The raw
+   third-party rows are NOT redistributed in this repository; the build
+   scripts and sha256 manifests record exactly which revision was used so
+   the numbers can be reproduced from the original sources.
+
+5. Development sets built in this repository (dev-v1, dev-v2) are released
+   under the same Apache 2.0 terms as our code.

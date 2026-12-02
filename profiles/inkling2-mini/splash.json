@@ -1,0 +1,41 @@
+{
+ "schema": "inkling.splash/1",
+ "profile_id": "inkling2-mini",
+ "engine": "splash",
+ "engine_revision": "63603d4664ba5d77f448324db714bd9642095a08",
+ "engine_version": "1.7.4",
+ "pin_doc": "docs/w6-splash-api-pin.md",
+ "fetch_log": "logs/w6-splash-fetch.log",
+ "weights_unchanged": true,
+ "learned_head": false,
+ "score_type": "post_model_logits",
+ "prompt_control": {
+  "engine_owned_prompt": true,
+  "prompt_version": "direct-options-v1",
+  "template_reasoning_effort": "none",
+  "note": "Splash /v1/judgments renders its own SemIf direct-options-v1 prompt (system + evidence/criterion/options JSON + empty think block + first text frame). The W1 frozen-surface token ids CANNOT be submitted (no prompt/message/token field on judgments; /v1/completions exposes no logits). The letters/boolean lanes are served on the engine's own prompt with a prompt-swap disclosure in every capture block; the wide lane (17-256) fails closed. B1 evidence: docs/w6-splash-api-pin.md section 4 and 9 (R3/R6)."
+ },
+ "option_caps": {
+  "judgments": {"min": 2, "max": 16},
+  "native_wire": {"min": 2, "max": 255, "client_reachable": false},
+  "systemone": {"min": 1, "max": 255, "used_by_gateway": false}
+ },
+ "endpoints": {
+  "judgments": "/v1/judgments",
+  "apply_template": "/apply-template",
+  "tokenize": "/tokenize",
+  "health": "/health"
+ },
+ "weight_pack": {
+  "path": "models/Inkling-2-Mini-IQ4_NL.gguf",
+  "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+  "note": "Same weights as profile.json (state-weights-only package: weights unchanged, no learned head, no retrained arms - docs/w6-splash-api-pin.md sections 6 and 11)."
+ },
+ "audit_metadata_fields": ["prompt_sha256", "prompt_version", "answer_token_ids", "readout", "probability_status", "usage", "input_tokens", "forward_seconds", "total_seconds"],
+ "confidence_policy": {
+  "gateway_owned": true,
+  "engine_confidence": "none on /v1/judgments; /v1/systemone confidence = concentration(p) = 1 - H(p)/log(K), forbidden remap - never surfaced in a typed response"
+ },
+ "catalog_digest_ref": "profiles/inkling2-mini/profile.json",
+ "notes": "W6 B3 artifact. Loaded by hybrid_decision.profile.load_splash_profile; validated fail-closed (schema, engine pin, caps, score_type, weight pack checksum, catalog digest agreement). Splash = github.com/incoai/splash @ 63603d4 (1.7.4)."
+}

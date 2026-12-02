@@ -1,0 +1,109 @@
+{
+ "assess_rows": 636,
+ "cal_id": "cal-v1-letters-k3-6-iq4nl",
+ "candidates": {
+  "temp": {
+   "T": 3.669346673755,
+   "assess_ece": 0.03159,
+   "assess_nll": 1.141924
+  },
+  "vecmap": {
+   "assess_ece": 0.324656,
+   "assess_nll": 1.863782,
+   "knots_x": [
+    0.0,
+    0.05,
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    0.95,
+    1.0
+   ],
+   "knots_y": [
+    1e-06,
+    0.05,
+    0.1,
+    0.2,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    0.95,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "family": "temp",
+ "feature_spec": {
+  "input": "active_label_logits",
+  "op": "softmax(z/T)",
+  "source": "masked softmax over label token ids recovered from the stock end-of-prompt capture (raw log-softmax values == logits up to an additive constant)"
+ },
+ "fit_rows": 2577,
+ "fit_seed": 20261207,
+ "fit_split_sha256": "c5e232a0f8efdf9fafc4a829ad40917a6b3ace6ce4bc276b6210c947fb068155",
+ "key": {
+  "bucket": "k3-6",
+  "checkpoint": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+  "checkpoint_note": "Inkling-2-Mini-IQ4_NL.gguf (profiles/inkling2-mini/profile.json weights.sha256)",
+  "engine_family": "llamacpp-stock-capture",
+  "lane": "letters",
+  "option_count_range": [
+   3,
+   6
+  ],
+  "precision": "IQ4_NL",
+  "template": "inkling_answer_suffix-v1"
+ },
+ "noul_p_true_note": null,
+ "params": {
+  "T": 3.669346673755
+ },
+ "provenance": {
+  "assess_row_ids_sha256": "b823fc3e7e95ae2b99de5eecf11df29d62350121dc64ac170d3c415778386415",
+  "capture_engine": "http://127.0.0.1:8891 llama.cpp stock /completion capture (pid 1832257)",
+  "corpus": "/home/lychee/datasets/jev-distill-corpus-v3/calibration.jsonl",
+  "fit_row_ids_sha256": "b11edd381553b9b09407d9066e9f4248ec2bf4f1205d23c6ad7552dab51abe99",
+  "noul_mapping": "production boolean bridge (boolean_token_ids false/true); rendered prompt identical to the letters A/B render",
+  "surface": "inkling_answer_suffix-v1",
+  "tool": "tools/w7_fit_calibrators.py"
+ },
+ "schema": "inkling.calibrator/1",
+ "selection_rule": "min assess-half NLL; ECE tie-break",
+ "split_frac": 0.8,
+ "target_base_stats": {
+  "mean_target_entropy_nats": 0.70092,
+  "mean_target_max": 0.696439,
+  "note": "the corpus distills full teacher distributions; a near-uniform mean target pulls the NLL-optimal temperature high — this is a property of the fit data, recorded for the model card"
+ },
+ "validity": {
+  "argmax_invariance": {
+   "checked": "numerically, per assess row",
+   "passed": true,
+   "statement": "post-hoc calibration changes probabilities, never selections: applied per row on the assess half, argmax compared before vs after"
+  },
+  "assess_half_brier_after": 0.214113,
+  "assess_half_brier_before": 0.35427,
+  "assess_half_ece_after": 0.03159,
+  "assess_half_ece_before": 0.303331,
+  "assess_half_mce_after": 0.050774,
+  "assess_half_mce_before": 0.386921,
+  "assess_half_nll_after": 1.141924,
+  "assess_half_nll_before": 1.841019,
+  "fit_half_ece_after": 0.01438,
+  "not_valid_for": [
+   "option counts outside this bucket's pinned edges; k>16 (wide lane) has no fit data — PENDING-data (scope R3), never extrapolate",
+   "other checkpoints / templates / precisions / engine families (keyed: checkpoint cbdf3fa9…2a81af4, template inkling_answer_suffix-v1, precision IQ4_NL, engine_family llamacpp-stock-capture)",
+   "sealed splits (test/ood/test_set_30k) — never consumed by this fit"
+  ]
+ }
+}

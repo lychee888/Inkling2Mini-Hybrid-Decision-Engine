@@ -1,0 +1,48 @@
+{
+ "schema": "inkling.frozen-surface/1",
+ "decision": "inkling_answer_suffix-v1",
+ "decided": "2026-11-29",
+ "evidence": {
+  "run": "logs/w1-surface-ab.json",
+  "devset": "devset/dev-v1.jsonl (commit be5b6ce, output_sha256 07563574e8e79a9e4a890ae628e310e4b5257b1252b924403b8526ac31831a53)",
+  "n_cases": 28,
+  "accuracy_all": {
+   "inkling_letters_prefix-v1": 0.6429,
+   "inkling_answer_suffix-v1": 0.6429
+  },
+  "paired_mcnemar": {
+   "A_only": 0,
+   "B_only": 0,
+   "exact_p": 1.0,
+   "note": "accuracy tie; decision on secondary metrics"
+  },
+  "brier": {
+   "inkling_letters_prefix-v1": 0.1791,
+   "inkling_answer_suffix-v1": 0.2198
+  },
+  "ece10": {
+   "inkling_letters_prefix-v1": 0.2567,
+   "inkling_answer_suffix-v1": 0.2629
+  },
+  "mean_raw_max_p": {
+   "inkling_letters_prefix-v1": 0.8295,
+   "inkling_answer_suffix-v1": 0.8498
+  },
+  "mean_capture_latency_ms": {
+   "inkling_letters_prefix-v1": 949.1,
+   "inkling_answer_suffix-v1": 938.4
+  },
+  "tie_rule": "handoff §6 step 5: choose prompts on dev data; accuracy tie (25/28 identical selections, McNemar p=1.0) broken on secondary criteria"
+ },
+ "rationale": [
+  "Accuracy identical (0.6429, 18 both-correct, 0 discordant pairs).",
+  "Surface B shows higher mean raw_max_probability (0.8498 vs 0.8295) - stronger answer-boundary shaping, consistent with the QFN bare-v1 'decision:'-style precedent that ends the block with an explicit answer cue.",
+  "Surface B is faster on average (938ms vs 949ms capture) and matches the QFN production precedent of a decision cue at the readout position.",
+  "Brier slightly favors A (0.1791 vs 0.2198) but ECE is essentially tied (0.2567 vs 0.2629) and both are dominated by the same 10 jointly-missed cases (routing + wide-label). Calibration work is W7's job on the holdout, not a surface property."
+ ],
+ "chat_template_kwargs": {
+  "reasoning_effort": "none"
+ },
+ "assistant_prefix": "<|message_model|><|content_text|>",
+ "scored_position": "next token after the assistant text block opener; trailing space token (220) stripped; canonical ids via /tokenize parse_special"
+}

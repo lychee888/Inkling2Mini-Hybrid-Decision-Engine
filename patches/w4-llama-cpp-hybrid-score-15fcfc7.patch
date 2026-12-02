@@ -1,0 +1,318 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index c322b5c..6d81aea 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -3537,6 +3537,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.embedding = true;
+         }
+     ).set_examples({LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_DEBUG}).set_env("LLAMA_ARG_EMBEDDINGS"));
++    add_opt(common_arg(
++        {"--hybrid-score"},
++        "enable the private POST /hybrid-score endpoint (explicit prompt ids + up to 256 label ids, no sampling) (default: disabled)",
++        [](common_params & params) {
++            params.hybrid_score = true;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_HYBRID_SCORE"));
+     add_opt(common_arg(
+         {"--rerank", "--reranking"},
+         string_format("enable reranking endpoint on server (default: %s)", "disabled"),
+diff --git a/common/common.h b/common/common.h
+index 22724e8..23157e9 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -664,6 +664,9 @@ struct common_params {
+     int32_t cache_ram_mib       = 8192;  // -1 = no limit, 0 - disable, 1 = 1 MiB, etc.
+     bool    cache_ram_explicit  = false; // set by --cache-ram, decision models disable the cache otherwise
+ 
++    // private hybrid score task (W4 inkling-decision patch), mirrors --embeddings
++    bool    hybrid_score        = false; // enable the POST /hybrid-score endpoint
++
+     // llama-connect params
+     bool        server_connect      = false;
+     std::string server_connect_code = "";
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index a904026..2c3ec91 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -13,6 +13,8 @@
+ #include "server-slot-sched.h"
+ #include "server-stream.h"
+ 
++#include "hash/hash.h"
++
+ #include "build-info.h"
+ #include "common.h"
+ #include "fit.h"
+@@ -2497,6 +2499,8 @@ private:
+         res->id       = slot.task->id;
+         res->index    = slot.task->index;
+         res->n_tokens = slot.task->n_tokens();
++        res->score_label_count = slot.task->score_label_count;
++        res->prompt_sha256     = slot.task->score_prompt_sha256;
+ 
+         const auto & decision = slot.task->decision;
+ 
+@@ -2519,6 +2523,20 @@ private:
+                     send_error(slot, "failed to get logits", ERROR_TYPE_SERVER);
+                     return;
+                 }
++                // hybrid score task: gather the terminal-row logsumexp for the
++                // gateway-side raw-logprobs conversion (guarded to that task kind)
++                // note: only the UNPADDED vocab rows carry real logits; padding
++                // rows hold -inf/garbage and must not enter the normalizer
++                if (slot.task->score_kind == server_task::SCORE_KIND_HYBRID && o == 0) {
++                    const uint32_t n_unpadded = llama_get_sampled_logits_count_ith(slot.ctx_tgt, i_out);
++                    GGML_ASSERT(n_unpadded > 0 && (int32_t) n_unpadded <= n_vocab);
++                    double se = 0.0;
++                    for (uint32_t v = 0; v < n_unpadded; v++) {
++                        se += exp((double) logits[v]);
++                    }
++                    GGML_ASSERT(se > 0.0);
++                    res->score_label_lse = log(se);
++                }
+                 const size_t n = decision.label_groups.empty() ? 1 : decision.label_groups[o];
+                 GGML_ASSERT(n > 0 && i + n <= decision.labels.size());
+                 float score = -INFINITY;
+@@ -6595,6 +6613,10 @@ void server_routes::init_routes() {
+         return res;
+     };
+ 
++    this->post_hybrid_score = [this](const server_http_req & req) {
++        return handle_hybrid_score_impl(req);
++    };
++
+     this->get_lora_adapters = [this](const server_http_req & req) {
+         auto res = create_response();
+ 
+@@ -6877,6 +6899,144 @@ std::unique_ptr<server_res_generator> server_routes::handle_embeddings_impl(cons
+     return res;
+ }
+ 
++std::unique_ptr<server_res_generator> server_routes::handle_hybrid_score_impl(const server_http_req & req) {
++    auto res = create_response();
++    if (!params.hybrid_score) {
++        res->error(format_error_response("This server does not support the hybrid score task. Start it with --hybrid-score", ERROR_TYPE_NOT_SUPPORTED));
++        return res;
++    }
++
++    const json body = json::parse(req.body);
++
++    llama_tokens prompt_ids;
++    if (body.contains("prompt_ids") && body.at("prompt_ids").is_array()) {
++        for (const auto & t : body.at("prompt_ids")) {
++            prompt_ids.push_back(t.get<llama_token>());
++        }
++    }
++    llama_tokens label_ids;
++    if (body.contains("label_ids") && body.at("label_ids").is_array()) {
++        for (const auto & t : body.at("label_ids")) {
++            label_ids.push_back(t.get<llama_token>());
++        }
++    }
++
++    if (prompt_ids.empty() || label_ids.empty()) {
++        res->error(format_error_response("prompt_ids and label_ids must be non-empty arrays of token ids", ERROR_TYPE_INVALID_REQUEST));
++        return res;
++    }
++    if (label_ids.size() > 256) {
++        res->error(format_error_response("at most 256 label ids per hybrid score request", ERROR_TYPE_INVALID_REQUEST));
++        return res;
++    }
++    std::unordered_set<llama_token> label_set(label_ids.begin(), label_ids.end());
++    if (label_set.size() != label_ids.size()) {
++        res->error(format_error_response("label_ids must be unique", ERROR_TYPE_INVALID_REQUEST));
++        return res;
++    }
++    const int32_t n_vocab = llama_vocab_n_tokens(ctx_server.vocab);
++    for (const llama_token t : prompt_ids) {
++        if (t < 0 || t >= n_vocab) {
++            res->error(format_error_response("prompt_ids out of range: " + std::to_string(t), ERROR_TYPE_INVALID_REQUEST));
++            return res;
++        }
++    }
++    for (const llama_token t : label_ids) {
++        if (t < 0 || t >= n_vocab) {
++            res->error(format_error_response("label_ids out of range: " + std::to_string(t), ERROR_TYPE_INVALID_REQUEST));
++            return res;
++        }
++    }
++
++    // one score task, request-scoped: the synchronous response is the result channel
++    auto & rd = res->rd;
++    const int32_t n_labels = (int32_t) label_ids.size();
++    std::string prompt_sha256;
++    {
++        // hybrid score must match the stock capture semantics (W1-verified
++        // /completion n_probs path). On inkling2 the terminal-row logits depend
++        // on the batch shape that produced them: a decision task reading its
++        // terminal row from a full-prompt prefill ubatch differs by up to ~0.1
++        // log-prob from the cached-prompt path the stock capture uses (the
++        // [TAG_PROMPT_LOGITS] rule re-evaluates >= 1 token on a slot whose
++        // cache already covers the prompt). So: run a prefill-only completion
++        // primer FIRST on its own response reader (strictly sequential), then
++        // post the score task with cache reuse enabled. LCP slot selection +
++        // the re-eval rule then reproduce the capture path from call #1.
++        // (Batching primer+score in one post races them onto parallel slots
++        // and does not warm the score task's slot; verified empirically.)
++        {
++            auto pres_gen = create_response();
++            server_task primer(SERVER_TASK_TYPE_COMPLETION);
++            primer.id     = pres_gen->rd.get_new_id();
++            primer.tokens = server_tokens(prompt_ids, false);
++            primer.params.cache_prompt = true;
++            // prefill-only: no new token is generated, nothing is sampled
++            primer.params.n_predict = 0;
++            pres_gen->rd.post_task(std::move(primer));
++            auto pres = pres_gen->rd.next(req.should_stop);
++            if (!pres) {
++                return res; // connection was closed
++            }
++            if (pres->is_error()) {
++                res->error(pres->to_json());
++                return res;
++            }
++        } // pres_gen destroyed here: primer result channel closed, cache persists in the slot
++
++        server_task task(SERVER_TASK_TYPE_DECISION);
++        task.id     = rd.get_new_id();
++        task.tokens = server_tokens(prompt_ids, false);
++        task.decision.labels = label_ids;
++
++        // the primer filled the slot cache; reuse it so the score task takes the
++        // [TAG_PROMPT_LOGITS] 1-token re-eval path (stock capture semantics)
++        task.params.cache_prompt = true;
++
++        // request identity for gateway-side verification
++        task.score_kind          = server_task::SCORE_KIND_HYBRID;
++        task.score_prompt_sha256 = hash_sha256_hex(prompt_ids.data(), prompt_ids.size() * sizeof(llama_token));
++        task.score_label_count   = n_labels;
++        prompt_sha256            = task.score_prompt_sha256;
++
++        rd.post_task(std::move(task));
++    }
++
++    auto result = rd.next(req.should_stop);
++    if (!result) {
++        return res; // connection was closed
++    }
++
++    auto * dres = dynamic_cast<server_task_result_decision *>(result.get());
++    if (!dres) {
++        if (result->is_error()) {
++            res->error(result->to_json());
++            return res;
++        }
++        res->error(format_error_response("unexpected result type for the hybrid score task", ERROR_TYPE_SERVER));
++        return res;
++    }
++    if (dres->scores.size() != label_ids.size()) {
++        res->error(format_error_response(string_format("got %d scores for %d label ids", (int) dres->scores.size(), (int) label_ids.size()), ERROR_TYPE_SERVER));
++        return res;
++    }
++    if (dres->score_label_count != n_labels || dres->prompt_sha256 != prompt_sha256) {
++        res->error(format_error_response("score result identity mismatch", ERROR_TYPE_SERVER));
++        return res;
++    }
++
++    res->ok(json{
++        {"id_task",       dres->id},
++        {"n_tokens",      dres->n_tokens},
++        {"prompt_sha256", dres->prompt_sha256},
++        {"n_labels",      (int64_t) dres->scores.size()},
++        {"score_type",    "post_model_logits"},
++        {"score_label_lse", dres->score_label_lse},
++        {"scores",        dres->scores},
++    });
++    return res;
++}
++
+ std::unique_ptr<server_res_generator> server_routes::handle_rerank_impl(const server_http_req & req) {
+     auto res = create_response();
+     if (!params.embedding || params.pooling_type != LLAMA_POOLING_TYPE_RANK) {
+diff --git a/tools/server/server-context.h b/tools/server/server-context.h
+index 2c91d53..f474aef 100644
+--- a/tools/server/server-context.h
++++ b/tools/server/server-context.h
+@@ -141,6 +141,7 @@ struct server_routes {
+     server_http_context::handler_t post_tts;
+     server_http_context::handler_t post_speech_oai;
+     server_http_context::handler_t post_systemone;
++    server_http_context::handler_t post_hybrid_score;
+     server_http_context::handler_t get_lora_adapters;
+     server_http_context::handler_t post_lora_adapters;
+ 
+@@ -160,6 +161,7 @@ private:
+     std::unique_ptr<server_res_generator> handle_slots_erase(const server_http_req &, int id_slot);
+     std::unique_ptr<server_res_generator> handle_embeddings_impl(const server_http_req & req, task_response_type res_type);
+     std::unique_ptr<server_res_generator> handle_rerank_impl(const server_http_req & req);
++    std::unique_ptr<server_res_generator> handle_hybrid_score_impl(const server_http_req & req);
+     std::unique_ptr<server_res_generator> handle_tts_impl(const server_http_req & req, json body);
+     std::unique_ptr<server_res_generator> handle_count_tokens(const server_http_req & req, task_response_type res_type);
+ 
+diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
+index 595e57f..b4e86e9 100644
+--- a/tools/server/server-task.cpp
++++ b/tools/server/server-task.cpp
+@@ -1543,6 +1543,9 @@ json server_task_result_decision::to_json() {
+         {"index",            index},
+         {"scores",           scores},
+         {"tokens_evaluated", n_tokens},
++        {"score_label_count", score_label_count},
++        {"prompt_sha256",     prompt_sha256},
++        {"score_label_lse",   score_label_lse},
+     };
+ }
+ 
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+index 234cd36..99971e2 100644
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -244,6 +244,16 @@ struct server_task {
+     };
+     decision decision;
+ 
++    // used by SERVER_TASK_TYPE_DECISION for the private hybrid score task:
++    // request identity, echoed by the result for gateway-side verification
++    enum score_kind {
++        SCORE_KIND_NONE      = 0,
++        SCORE_KIND_HYBRID    = 1, // POST /hybrid-score: explicit prompt ids + label ids
++    };
++    score_kind  score_kind          = SCORE_KIND_NONE;
++    std::string score_prompt_sha256; // sha256 of the submitted prompt ids
++    int32_t     score_label_count   = 0; // number of label ids submitted
++
+     // used by SERVER_TASK_TYPE_SET_LORA
+     std::map<int, float> set_lora; // mapping adapter ID -> scale
+ 
+@@ -597,6 +607,11 @@ struct server_task_result_decision : server_task_result {
+ 
+     int32_t n_tokens;
+ 
++    // identity echo for the private hybrid score task (empty/0 otherwise)
++    int32_t     score_label_count = 0;
++    std::string prompt_sha256;
++    double      score_label_lse = 0.0; // terminal-row logsumexp (hybrid task only)
++
+     virtual json to_json() override;
+ };
+ 
+diff --git a/tools/server/server.cpp b/tools/server/server.cpp
+index 8b9b73d..d0fb497 100644
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -203,6 +203,7 @@ static void server_register_routes(server_http_context & ctx_http, server_routes
+     ctx_http.post("/v1/rerank",                ex_wrapper(routes.post_rerank));
+     ctx_http.post("/v1/reranking",             ex_wrapper(routes.post_rerank));
+     ctx_http.post("/v1/systemone",             ex_wrapper(routes.post_systemone));
++    ctx_http.post("/hybrid-score",             ex_wrapper(routes.post_hybrid_score));
+     ctx_http.post("/tokenize",                 ex_wrapper(routes.post_tokenize));
+     ctx_http.post("/detokenize",               ex_wrapper(routes.post_detokenize));
+     ctx_http.post("/apply-template",           ex_wrapper(routes.post_apply_template));
+@@ -535,6 +536,7 @@ static int server_run_router(common_params & params, int argc, char ** argv, con
+     routes.post_embeddings_oai         = models_routes->proxy_post;
+     routes.post_rerank                 = models_routes->proxy_post;
+     routes.post_systemone              = models_routes->proxy_post;
++    routes.post_hybrid_score           = models_routes->proxy_post;
+     routes.post_tokenize               = models_routes->proxy_post;
+     routes.post_detokenize             = models_routes->proxy_post;
+     routes.post_apply_template         = models_routes->proxy_post;

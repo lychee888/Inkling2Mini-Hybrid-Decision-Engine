@@ -1,0 +1,6 @@
+models/
+build/
+src/llama.cpp/
+parts/
+logs/*.log
+*__pycache__/

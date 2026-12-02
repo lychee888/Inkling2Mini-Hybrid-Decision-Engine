@@ -1,0 +1,14 @@
+{
+ "noul": {
+  "comment": "Bridge a noul (none-of-the-listed / irrelevance) call to a 2-option choice: A=false, B=true (QFN protocol.json noul.keys order). P(true) = slot-B probability; returns p_true + false/true map.",
+  "state_hint": "The question text stays the user state; the typed question is the caller's noul instructions."
+ },
+ "boolean_choice": {
+  "comment": "Plain boolean yes/no questions ride the letters lane as a 2-option choice with descriptions = the option texts; false/true ids reserved for the noul bridge.",
+  "letters_lane": "k=2 letters A,B"
+ },
+ "score": {
+  "comment": "6-level rubric scoring maps to letters lane k=6 (rubric lines 0..5); interface reserved here, exercised in W2+ panels.",
+  "letters_lane": "k=6 letters A..F"
+ }
+}
