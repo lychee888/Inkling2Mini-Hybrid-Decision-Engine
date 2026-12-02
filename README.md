@@ -100,7 +100,7 @@ You need the model weights from [thinkingmachines/Inkling-2-Mini](https://huggin
 (Apache 2.0, published upstream, not redistributed here) and a GGUF or a vLLM-servable
 copy.
 
-**vLLM** (stock upstream build, no patch, no fork):
+**vLLM** :
 
 ```bash
 vllm serve /path/to/Inkling-2-Mini --served-model-name inkling-2-mini \
