@@ -4,3 +4,10 @@ src/llama.cpp/
 parts/
 logs/*.log
 *__pycache__/
+
+# build artefacts
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.pyc

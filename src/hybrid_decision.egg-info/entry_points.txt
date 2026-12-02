@@ -1,3 +1,0 @@
-[console_scripts]
-hybrid-decide = hybrid_decision.service:main
-hybrid-decide-router = hybrid_decision.router:main
