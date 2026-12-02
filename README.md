@@ -35,22 +35,53 @@ options:   yes, no
 result:    no        confidence: 0.73
            p(yes) = 0.27   p(no) = 0.73
 ```
- 
 
-## One port, three surfaces
+That is the whole difference. No parsing, no guessing at tone, and no second model.
 
+Two consequences worth spelling out.
 
+The probabilities are auditable. "The system said 0.73" can be logged, compared against a
+threshold, and reviewed after the fact. "The system wrote a paragraph that felt confident"
+cannot. If you have ever tried to explain to an auditor why a model made a call, this is
+the difference between a number and a transcript.
+
+And it is small. A 12.9 GB quantised build answers on a single desktop GPU. The same job
+through a frontier chat model costs more, runs slower, and returns something you still have
+to parse.
+
+## One port, two surfaces
+
+Both live on the same engine, and a small router in `src/hybrid_decision/router.py` puts
+them behind one address. It is the same shape the earlier QFN hybrid engine used.
 
 ```
 /v1/decide      -> decision service (typed choice, 2 to 256 options)
 /v1/systemone   -> decision service (Jev-shaped multi-question)
-everything else -> the standard text model engine (/v1/chat/completions, /v1/completions, /v1/models)
+everything else -> the model engine (/v1/chat/completions, /v1/completions, /v1/models)
 ```
 
 ```bash
 python3 -m hybrid_decision.router --port 8080 \
   --engine http://127.0.0.1:8896 --decisions http://127.0.0.1:8898
 ```
+
+Clients then talk to one address. Streaming replies pass through unbuffered. It is standard
+library only, no nginx, and it was verified end to end against vLLM with both a normal and
+a streaming request.
+
+## How it works, without the jargon
+
+A language model, when it is about to reply, has a ranked list of what it would say next.
+That list is a preference, and preferences are decisions.
+
+We take the model, show it your situation, and look at how it ranked your actual options
+at that exact point. Normalise those few numbers and you have probabilities. No sampling,
+no generation, no prompt tricks. The technical name for the operation is a masked softmax
+over the option tokens; the honest description is that we ask the model which one it
+prefers and record the answer.
+
+Calibration comes on top: a small fit that turns raw preference into a probability you
+can compare against a threshold.
 
 ## What we measured
 
@@ -100,9 +131,14 @@ You need the model weights from [thinkingmachines/Inkling-2-Mini](https://huggin
 (Apache 2.0, published upstream, not redistributed here) and a GGUF or a vLLM-servable
 copy.
 
-**vLLM** :
+**vLLM** — upstream build, no patch and no fork. Two requirements. The build has to
+include `vllm.models.inkling2` (we test on `0.34.1rc1.dev337+g87d2ad0e7` from vLLM's own
+wheel index). And the Python frontend has to be on, because the experimental Rust frontend
+does not implement the Anthropic `/v1/messages` endpoint that Claude Code and similar tools
+call.
 
 ```bash
+export VLLM_USE_RUST_FRONTEND=0
 vllm serve /path/to/Inkling-2-Mini --served-model-name inkling-2-mini \
   --max-model-len 8192 --gpu-memory-utilization 0.80 --max-logprobs 200058
 ```
@@ -131,6 +167,16 @@ Smoke test either one:
 INKLING_VLLM_BASE=http://127.0.0.1:8896 python3 tools/smoke_vllm_adapter.py
 ```
 
+## How the numbers were produced
+
+Every model was scored the same way: one forward pass per item, log probabilities read at
+the end of the prompt, masked to the option tokens, temperature zero, no generation. The
+231 items are the public rows of JevBench v1.2, and the reference column is that
+benchmark's own published outcome for each row.
+
+The scoring harness and the frozen development sets are not part of this repository. What
+ships here is the engine, its tests, the calibration profiles it needs, and the results
+above.
 
 ## What this is not
 
@@ -145,13 +191,24 @@ benchmark, and on arithmetic-heavy items by a lot more than that.
 ## Layout
 
 ```
-src/hybrid_decision/   service, gateway, adapters (llama.cpp and vLLM), calibration
-tools/                 scorers, dev-set builders, chart renderer, smoke tests
-devset/                frozen evaluation sets and their manifests
-logs/                  raw run artefacts and wave reports
+src/hybrid_decision/   service, gateway, adapters (llama.cpp and vLLM), calibration, router
+tests/                 unit tests for the engine
+profiles/              model profile, surface definition and calibration curves
+patches/               the llama.cpp patch that adds the scoring endpoint
+scripts/               one-command build for the patched llama.cpp server
+tools/                 reference scorer used by the adapters, plus the vLLM smoke test
 docs/charts/           the plots used above
-ref/                   reference outcomes and build manifests (no third-party raw data)
 ```
+
+## Tests
+
+```bash
+PYTHONPATH=src:tools python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+71 tests, none of them need a model server. The integration suite, which drives a live
+vLLM or llama.cpp endpoint, and the evaluation harness that produced the numbers above are
+not part of this repository.
 
 ## License
 
